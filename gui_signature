@@ -1,0 +1,157 @@
+import tkinter as tk
+from tkinter import ttk, messagebox
+from crypto_logic import RSASignature
+
+class SignatureApp:
+    def __init__(self, root):
+        self.root = root
+        self.root.title("RSA Digital Signature - ITATS")
+        self.root.geometry("900x700")
+        self.root.configure(bg="#f0f2f5")
+
+        self.rsa = RSASignature()
+
+        # Styles
+        self.style = ttk.Style()
+        self.style.theme_use('clam')
+        self.style.configure('TFrame', background='#f0f2f5')
+        self.style.configure('TLabel', background='#f0f2f5', font=('Segoe UI', 10))
+        self.style.configure('Header.TLabel', font=('Segoe UI', 16, 'bold'), foreground='#1a73e8')
+        self.style.configure('SubHeader.TLabel', font=('Segoe UI', 12, 'bold'), foreground='#444')
+        self.style.configure('TButton', font=('Segoe UI', 10), padding=5)
+        self.style.map('TButton', background=[('active', '#1a73e8')])
+
+        self.create_widgets()
+
+    def create_widgets(self):
+        # Main Title
+        title_frame = ttk.Frame(self.root)
+        title_frame.pack(pady=20, fill='x')
+        ttk.Label(title_frame, text="RSA Digital Signature Implementation", style='Header.TLabel', anchor='center').pack()
+        ttk.Label(title_frame, text="Mata Kuliah Kriptografi", font=('Segoe UI', 10), anchor='center').pack()
+
+        # Content Frame (Split Alice and Bob)
+        content_frame = ttk.Frame(self.root)
+        content_frame.pack(expand=True, fill='both', padx=20, pady=10)
+
+        # =============================
+        # ALICE SIDE (LEFT)
+        # =============================
+        alice_frame = ttk.LabelFrame(content_frame, text=" 👤 PENGIRIM (ALICE) - Signing ", padding=15)
+        alice_frame.pack(side='left', fill='both', expand=True, padx=(0, 10))
+
+        ttk.Label(alice_frame, text="1. Input Pesan:", style='SubHeader.TLabel').pack(anchor='w', pady=(5,0))
+        self.alice_msg_input = tk.Text(alice_frame, height=4, font=('Consolas', 10), bd=1, relief='solid')
+        self.alice_msg_input.pack(fill='x', pady=5)
+        
+        ttk.Button(alice_frame, text="✍️ Buat Tanda Tangan (Sign)", command=self.process_signing).pack(pady=10, anchor='e')
+
+        # Results Alice
+        ttk.Label(alice_frame, text="Hash Calculation:", style='SubHeader.TLabel').pack(anchor='w', pady=(10,0))
+        self.alice_hash_hex = self.create_readonly_entry(alice_frame, "Hash (Hex):")
+        self.alice_hash_dec = self.create_readonly_entry(alice_frame, "Hash (Dec):")
+        
+        ttk.Label(alice_frame, text="Result:", style='SubHeader.TLabel').pack(anchor='w', pady=(10,0))
+        self.alice_signature = self.create_readonly_entry(alice_frame, "Signature (S):")
+
+        # =============================
+        # BOB SIDE (RIGHT)
+        # =============================
+        bob_frame = ttk.LabelFrame(content_frame, text=" 📩 PENERIMA (BOB) - Verification ", padding=15)
+        bob_frame.pack(side='left', fill='both', expand=True, padx=(10, 0))
+
+        ttk.Label(bob_frame, text="2. Pesan Diterima (Bisa dimanipulasi):", style='SubHeader.TLabel').pack(anchor='w', pady=(5,0))
+        self.bob_msg_input = tk.Text(bob_frame, height=4, font=('Consolas', 10), bd=1, relief='solid')
+        self.bob_msg_input.pack(fill='x', pady=5)
+
+        ttk.Label(bob_frame, text="3. Signature Diterima:", style='SubHeader.TLabel').pack(anchor='w', pady=(5,0))
+        self.bob_sig_input = tk.Entry(bob_frame, font=('Consolas', 10), bd=1, relief='solid')
+        self.bob_sig_input.pack(fill='x', pady=5)
+
+        ttk.Button(bob_frame, text="✅ Verifikasi Tanda Tangan", command=self.process_verification).pack(pady=10, anchor='e')
+
+        # Results Bob
+        ttk.Label(bob_frame, text="Verification Process:", style='SubHeader.TLabel').pack(anchor='w', pady=(10,0))
+        self.bob_calc_hash = self.create_readonly_entry(bob_frame, "Hash Dihitung (h):")
+        self.bob_dec_sig = self.create_readonly_entry(bob_frame, "Decrypt Sig (h'):")
+
+        self.lbl_result_status = ttk.Label(bob_frame, text="STATUS: MENUNGGU VERIFIKASI", font=('Segoe UI', 12, 'bold'), background='#ddd', anchor='center')
+        self.lbl_result_status.pack(fill='x', pady=20, ipady=10)
+
+    def create_readonly_entry(self, parent, label_text):
+        frame = ttk.Frame(parent)
+        frame.pack(fill='x', pady=2)
+        ttk.Label(frame, text=label_text, width=15).pack(side='left')
+        entry = tk.Entry(frame, bg='#eee', readonlybackground='#eee', state='readonly', font=('Consolas', 10))
+        entry.pack(side='left', fill='x', expand=True)
+        return entry
+
+    def set_entry(self, entry, value):
+        entry.config(state='normal')
+        entry.delete(0, 'end')
+        entry.insert(0, str(value))
+        entry.config(state='readonly')
+
+    def process_signing(self):
+        message = self.alice_msg_input.get("1.0", "end-1c")
+        if not message:
+            messagebox.showwarning("Warning", "Masukkan pesan untuk ditandatangani!")
+            return
+
+        # 1. Hash
+        hash_hex, hash_dec = self.rsa.calculate_hash(message)
+        self.set_entry(self.alice_hash_hex, hash_hex)
+        self.set_entry(self.alice_hash_dec, hash_dec)
+
+        # 2. Sign
+        signature = self.rsa.sign_message(hash_dec)
+        self.set_entry(self.alice_signature, signature)
+
+        # Auto-fill Bob's side for convenience
+        self.bob_msg_input.delete("1.0", "end")
+        self.bob_msg_input.insert("1.0", message)
+        
+        self.bob_sig_input.delete(0, 'end')
+        self.bob_sig_input.insert(0, str(signature))
+        
+        # Reset verification status
+        self.lbl_result_status.config(text="STATUS: SIAP VERIFIKASI", background='#ddd', foreground='black')
+
+    def process_verification(self):
+        message = self.bob_msg_input.get("1.0", "end-1c")
+        sig_str = self.bob_sig_input.get().strip()
+
+        if not message or not sig_str:
+            messagebox.showwarning("Warning", "Data pesan atau signature tidak lengkap!")
+            return
+        
+        try:
+            signature = int(sig_str)
+        except ValueError:
+            messagebox.showerror("Error", "Signature harus (integer)!")
+            return
+
+        # 1. Calculate Hash of received message
+        _, hash_dec_recv = self.rsa.calculate_hash(message)
+        h_mod = hash_dec_recv % self.rsa.n # The missing step in logic separation (applying mod n if needed, usually hash_dec is used directly if < n, but the original code did h_mod = hash_dec_recv % n)
+        
+        # Let's ensure we match original logic strictly
+        # Original: h_mod = hash_dec_recv % n
+        h_mod = hash_dec_recv % self.rsa.n
+        
+        self.set_entry(self.bob_calc_hash, h_mod)
+
+        # 2. Decrypt Signature
+        h_prime = self.rsa.verify_signature(signature)
+        self.set_entry(self.bob_dec_sig, h_prime)
+
+        # 3. Compare
+        if h_mod == h_prime:
+            self.lbl_result_status.config(text="✅ TANDA TANGAN VALID", background='#d4edda', foreground='#155724')
+        else:
+            self.lbl_result_status.config(text="❌ TANDA TANGAN TIDAK VALID", background='#f8d7da', foreground='#721c24')
+
+if __name__ == "__main__":
+    root = tk.Tk()
+    app = SignatureApp(root)
+    root.mainloop()

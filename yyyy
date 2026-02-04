@@ -1,0 +1,258 @@
+from PIL import Image
+import numpy as np
+import math
+import os
+import hashlib
+import base64
+
+from cryptography.hazmat.primitives.asymmetric import rsa, padding
+from cryptography.hazmat.primitives import hashes, serialization
+
+DELIMITER = "||"
+
+def generate_keys():
+    if os.path.exists("private.pem") and os.path.exists("public.pem"):
+        return
+
+    private_key = rsa.generate_private_key(
+        public_exponent=65537,
+        key_size=2048
+    )
+
+    public_key = private_key.public_key()
+
+    with open("private.pem", "wb") as f:
+        f.write(private_key.private_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PrivateFormat.TraditionalOpenSSL,
+            encryption_algorithm=serialization.NoEncryption()
+        ))
+
+    with open("public.pem", "wb") as f:
+        f.write(public_key.public_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PublicFormat.SubjectPublicKeyInfo
+        ))
+
+    print("✔ RSA key berhasil dibuat")
+
+# ==================================================
+# DIGITAL SIGNATURE
+# ==================================================
+def sign_message(message):
+    with open("private.pem", "rb") as f:
+        private_key = serialization.load_pem_private_key(f.read(), password=None)
+
+    digest = hashlib.sha256(message).digest()
+
+    signature = private_key.sign(
+        digest,
+        padding.PSS(
+            mgf=padding.MGF1(hashes.SHA256()),
+            salt_length=padding.PSS.MAX_LENGTH
+        ),
+        hashes.SHA256()
+    )
+
+    return base64.b64encode(signature).decode()
+
+def verify_signature(message, signature_b64):
+    with open("public.pem", "rb") as f:
+        public_key = serialization.load_pem_public_key(f.read())
+
+    signature = base64.b64decode(signature_b64)
+    digest = hashlib.sha256(message).digest()
+
+    try:
+        public_key.verify(
+            signature,
+            digest,
+            padding.PSS(
+                mgf=padding.MGF1(hashes.SHA256()),
+                salt_length=padding.PSS.MAX_LENGTH
+            ),
+            hashes.SHA256()
+        )
+        return True
+    except:
+        return False
+
+# ==================================================
+# BYTE <-> BIT
+# ==================================================
+def bytes_ke_bit(data):
+    return ''.join(f'{b:08b}' for b in data)
+
+def bit_ke_bytes(bit):
+    hasil = bytearray()
+    for i in range(0, len(bit), 8):
+        hasil.append(int(bit[i:i+8], 2))
+    return bytes(hasil)
+
+# ==================================================
+# LSB EMBEDDING
+# ==================================================
+def sisipkan_pesan(gambar_asli, gambar_hasil, payload_bytes):
+    img = Image.open(gambar_asli).convert("RGB")
+    px = img.load()
+
+    bit_pesan = bytes_ke_bit(payload_bytes)
+    header = f"{len(bit_pesan):032b}"
+    data = header + bit_pesan
+
+    idx = 0
+    for y in range(img.height):
+        for x in range(img.width):
+            if idx >= len(data):
+                img.save(gambar_hasil)
+                return
+
+            r, g, b = px[x, y]
+            if idx < len(data): r = (r & 0xFE) | int(data[idx]); idx += 1
+            if idx < len(data): g = (g & 0xFE) | int(data[idx]); idx += 1
+            if idx < len(data): b = (b & 0xFE) | int(data[idx]); idx += 1
+            px[x, y] = (r, g, b)
+
+    img.save(gambar_hasil)
+
+# ==================================================
+# EKSTRAKSI PESAN
+# ==================================================
+def ekstrak_pesan(gambar):
+    img = Image.open(gambar).convert("RGB")
+    px = img.load()
+
+    bit = ""
+    for y in range(img.height):
+        for x in range(img.width):
+            r, g, b = px[x, y]
+            bit += str(r & 1) + str(g & 1) + str(b & 1)
+
+    panjang = int(bit[:32], 2)
+    data_bit = bit[32:32+panjang]
+    return bit_ke_bytes(data_bit)
+
+# ==================================================
+# DIFF PIXEL
+# ==================================================
+def diff_pixel(gambar_asli, gambar_hasil, output_txt):
+    img1 = Image.open(gambar_asli).convert("RGB")
+    img2 = Image.open(gambar_hasil).convert("RGB")
+
+    w, h = img1.size
+    hasil = []
+    counter = 0
+
+    for y in range(h):
+        for x in range(w):
+            p1 = img1.getpixel((x, y))
+            p2 = img2.getpixel((x, y))
+            if p1 != p2:
+                hasil.append(f"Pixel ({x},{y})\n")
+                hasil.append(f"  Asli : {p1}\n")
+                hasil.append(f"  Output: {p2}\n")
+                hasil.append(f"  Diff : ({p2[0]-p1[0]}, {p2[1]-p1[1]}, {p2[2]-p1[2]})\n\n")
+                counter += 1
+
+    if counter == 0:
+        hasil.append("Tidak ada pixel berubah\n")
+
+    with open(output_txt, "w", encoding="utf-8") as f:
+        f.writelines(hasil)
+
+# ==================================================
+# MSE & PSNR
+# ==================================================
+def hitung_mse(a, b):
+    img1 = np.array(Image.open(a), dtype=np.float64)
+    img2 = np.array(Image.open(b), dtype=np.float64)
+    return np.mean((img1 - img2) ** 2)
+
+def hitung_psnr(mse):
+    if mse == 0:
+        return float("inf")
+    return 20 * math.log10(255.0 / math.sqrt(mse))
+
+# ==================================================
+# MAIN PROGRAM
+# ==================================================
+if __name__ == "__main__":
+
+    generate_keys()
+
+    while True:
+        print("\n===== MENU UTAMA =====")
+        print("1. Kirim Pesan ")
+        print("2. Terima & Verifikasi")
+        print("3. Keluar")
+
+        menu = input("Pilih menu: ")
+
+        # ================== KIRIM ==================
+        if menu == "1":
+            pengirim = input("Pengirim   : ")
+            penerima = input("Penerima   : ")
+            file_input = input("File (txt) : ")
+
+            with open(file_input, "rb") as f:
+                pesan = f.read()
+
+            signature = sign_message(pesan)
+
+            payload = (
+                pengirim.encode() + DELIMITER.encode() +
+                penerima.encode() + DELIMITER.encode() +
+                pesan + DELIMITER.encode() +
+                signature.encode()
+            )
+
+            sisipkan_pesan("input.png", "output.png", payload)
+
+            size_file = os.path.getsize(file_input)
+            size_img = os.path.getsize("output.png")
+
+            diff_pixel("input.png", "output.png", "diff_pixel.txt")
+
+            ekstrak = ekstrak_pesan("output.png")
+            with open("hasil_ekstrak.txt", "wb") as f:
+                f.write(ekstrak)
+
+            mse = hitung_mse("input.png", "output.png")
+            psnr = hitung_psnr(mse)
+
+            print("\n--- HASIL EMBEDDING ---")
+            print(f"File input   : {file_input} ({size_file/1024:.2f} KB)")
+            print(f"Gambar output: output.png ({size_img/1024:.2f} KB)")
+            print(f"MSE          : {mse:.6f}")
+            print(f"PSNR         : {psnr:.2f} dB")
+            print("Diff pixel   : diff_pixel.txt")
+            print("Ekstraksi    : hasil_ekstrak.txt")
+
+        # ================== TERIMA ==================
+        elif menu == "2":
+            data = ekstrak_pesan("output.png")
+
+            try:
+                pengirim, penerima, pesan, signature = data.split(DELIMITER.encode())
+            except:
+                print("Format pesan rusak")
+                continue
+
+            # Interaktif: jangan langsung tampilkan isi
+            input("\nTekan Enter untuk memverifikasi pesan...")
+
+            valid = verify_signature(pesan, signature.decode())
+
+            print("\n===== HASIL VERIFIKASI =====")
+            print(f"Pengirim : {pengirim.decode()}")
+            print(f"Penerima : {penerima.decode()}")
+            print(f"Valid    : {valid}")
+
+            if valid:
+                input("\nTekan Enter untuk menampilkan pesan asli...")
+                print("\n===== PESAN ASLI =====")
+                print(pesan.decode(errors="ignore"))
+
+        elif menu == "3":
+            print("Program selesai.")
+            break
